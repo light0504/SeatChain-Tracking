@@ -24,4 +24,16 @@ class TrackingApiTest {
  @Test void transactionRollbackDoesNotLeavePartialPoints(){assertThrows(RuntimeException.class,()->store.locked("session-1",()->{store.point("session-1",batch().points().get(0));throw new IllegalStateException();}));assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM tracking_points",Integer.class));}
  @Test void routeChangesDoNotRetimeExistingSession(){service.ingest(token,batch());RoutePath old=store.session("session-1").route;store.saveRoute(2,new RoutePath(old.points(),old.stops(),50.0));service.ingest(token,new Batch(List.of(GeometryTest.point("point-002",106.006,System.currentTimeMillis()+1000))));assertEquals(25.0,store.session("session-1").route.defaultSpeedKph());}
  @Test void retentionPrunesOnlyExpiredTelemetry(){long old=System.currentTimeMillis()-8*86400000L;Session s=new Session();s.update(GeometryTest.snapshot());store.locked(s.sessionId,()->{store.save(s,old);store.point(s.sessionId,GeometryTest.point("point-001",106,old));return true;});store.prune(7);assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM tracking_points",Integer.class));assertNull(store.trip(1));assertNotNull(store.route(2));}
+ @Test void swaggerUiAndSchemaAvailableWithoutExposingKeys()throws Exception{
+  mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("Swagger UI")));
+  var result=mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn();
+  var doc=json.readTree(result.getResponse().getContentAsString());assertTrue(doc.path("paths").has("/v1/points"));assertTrue(doc.path("paths").has("/v1/live"));
+  assertEquals("gpsToken",doc.path("paths").path("/v1/points").path("post").path("security").get(0).fieldNames().next());
+  assertEquals("internalKey",doc.path("paths").path("/v1/live").path("get").path("security").get(0).fieldNames().next());
+  assertEquals("X-Tracking-Token",doc.path("components").path("securitySchemes").path("gpsToken").path("name").asText());
+  assertEquals("X-Internal-Key",doc.path("components").path("securitySchemes").path("internalKey").path("name").asText());
+  assertFalse(result.getResponse().getContentAsString().contains(key));
+  mvc.perform(get("/swagger-ui/swagger-ui.css")).andExpect(status().isOk());
+ }
+
 }

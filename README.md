@@ -66,3 +66,7 @@ Khi deploy dùng HTTPS, không ghi mã kích hoạt/token vào log. App GPS ch�
 ## Kiểm thử
 
 `mvn test` chạy H2 ở chế độ PostgreSQL, database tạm độc lập và không đọc `.env`. Bao gồm hình học, ETA, Flyway, API JSON, xác thực capstone, đồng thời, chống trùng, rollback, giới hạn dữ liệu/tần suất và dọn dữ liệu. Không thay thế kiểm thử chạy nền trên điện thoại thật hoặc kiểm thử tải production.
+
+## Swagger
+
+Mở `/swagger-ui/index.html`, OpenAPI JSON tại `/v3/api-docs`. Tài liệu không yêu cầu đăng nhập; dữ liệu GPS vẫn kiểm tra quyền như trước. Nút **Authorize** có hai loại khóa: `gpsToken` gửi qua `X-Tracking-Token` và `internalKey` gửi qua `X-Internal-Key`. Không dùng JWT đăng nhập thay cho token GPS.
