@@ -1,0 +1,24 @@
+package vn.seatchain.tracking;
+import java.util.*;
+public final class Models {
+ private Models(){}
+ public record RouteStop(Long stopId,Integer pointIndex,Double dwellSeconds){}
+ public record RoutePath(List<List<Double>> points,List<RouteStop> stops,Double defaultSpeedKph){}
+ public record Point(String id,Double latitude,Double longitude,Double accuracy,Long timestamp){}
+ public record Batch(List<Point> points){}
+ public record Stop(Long stopId,String name,int position){}
+ public record Snapshot(String sessionId,Long tripId,Long routeId,String routeName,String vehicle,String expiresAt,int currentStopPosition,boolean inTransit,List<Stop> stops){}
+ public record Sample(long timestamp,double progress){}
+ public record Latest(double latitude,double longitude,double accuracy,long timestamp,Double progress,boolean offRoute){}
+ public record Position(double latitude,double longitude,double accuracy,String recordedAt){}
+ public record Eta(Long stopId,String name,long remainingMeters,long seconds,String arrivalAt,String basis){}
+ public record View(String sessionId,Long tripId,Long routeId,String routeName,String vehicle,Position position,boolean stale,boolean offRoute,long distanceMeters,Double speedKph,List<Eta> etas,List<List<Double>> geometry){}
+ public record Accepted(List<String> ack,View latest,String expiresAt){}
+ public static class Session {
+  public String sessionId;public Long tripId,routeId;public String routeName,vehicle,expiresAt;
+  public int currentStopPosition;public boolean inTransit;public List<Stop> stops=List.of();
+  public RoutePath route;public Latest latest;public double distanceMeters;
+  public List<Sample> samples=new ArrayList<>();
+  public void update(Snapshot s){sessionId=s.sessionId();tripId=s.tripId();routeId=s.routeId();routeName=s.routeName();vehicle=s.vehicle();expiresAt=s.expiresAt();currentStopPosition=s.currentStopPosition();inTransit=s.inTransit();stops=s.stops()==null?List.of():s.stops();}
+ }
+}

@@ -1,0 +1,12 @@
+target/
+.env
+.env.*
+!.env.example
+.idea/
+*.iml
+*.log
+data/
+*.jks
+*.keystore
+*.pem
+*.key

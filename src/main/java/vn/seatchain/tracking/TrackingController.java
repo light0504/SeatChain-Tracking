@@ -1,0 +1,18 @@
+package vn.seatchain.tracking;
+import static vn.seatchain.tracking.Models.*;
+import java.util.*;import java.security.MessageDigest;import java.nio.charset.StandardCharsets;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.bind.annotation.*;import org.springframework.http.HttpStatus;import org.springframework.web.server.ResponseStatusException;
+@RestController
+public class TrackingController {
+ private final TrackingService service;private final byte[] key;
+ public TrackingController(TrackingService service,@Value("${tracking.internal-key}")String key){if(key.length()<32)throw new IllegalArgumentException("TRACKING_INTERNAL_KEY cần ít nhất 32 ký tự.");this.service=service;this.key=key.getBytes(StandardCharsets.UTF_8);}
+ private void internal(String value){if(value==null||!MessageDigest.isEqual(value.getBytes(StandardCharsets.UTF_8),key))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Không có quyền truy cập.");}
+ @GetMapping("/health") public Object health(){return Map.of("status","ok");}
+ @PostMapping("/v1/points") public Accepted points(@RequestHeader(value="X-Tracking-Token",required=false)String token,@RequestBody(required=false) Batch batch){return service.ingest(token,batch);}
+ @GetMapping("/v1/live") public Object live(@RequestHeader(value="X-Internal-Key",required=false)String key){internal(key);return service.live();}
+ @GetMapping("/v1/routes/{id}") public Object route(@PathVariable long id,@RequestHeader(value="X-Internal-Key",required=false)String key){internal(key);var result=service.route(id);return result==null?com.fasterxml.jackson.databind.node.NullNode.instance:result;}
+ @PutMapping("/v1/routes/{id}") public Object route(@PathVariable long id,@RequestHeader(value="X-Internal-Key",required=false)String key,@RequestBody RoutePath path){internal(key);return service.saveRoute(id,path);}
+ @GetMapping("/v1/trips/{id}") public Object trip(@PathVariable long id,@RequestHeader(value="X-Internal-Key",required=false)String key){internal(key);var result=service.trip(id,false);return result==null?com.fasterxml.jackson.databind.node.NullNode.instance:result;}
+ @GetMapping("/v1/trips/{id}/path") public Object path(@PathVariable long id,@RequestHeader(value="X-Internal-Key",required=false)String key){internal(key);var result=service.trip(id,true);return result==null?com.fasterxml.jackson.databind.node.NullNode.instance:result;}
+}

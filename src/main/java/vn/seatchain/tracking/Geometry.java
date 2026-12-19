@@ -1,0 +1,67 @@
+package vn.seatchain.tracking;
+import static vn.seatchain.tracking.Models.*;
+import java.time.Instant;
+import java.util.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+public final class Geometry {
+ private static final double R=6371000;
+ private Geometry(){}
+ private static ResponseStatusException bad(String message){return new ResponseStatusException(HttpStatus.BAD_REQUEST,message);}
+ private static boolean finite(Double d){return d!=null&&Double.isFinite(d);}
+ public static double distance(List<Double> a,List<Double> b){double x=Math.toRadians(b.get(0)-a.get(0)),y=Math.toRadians(b.get(1)-a.get(1));return 2*R*Math.asin(Math.min(1,Math.sqrt(Math.pow(Math.sin(x/2),2)+Math.cos(Math.toRadians(a.get(0)))*Math.cos(Math.toRadians(b.get(0)))*Math.pow(Math.sin(y/2),2))));}
+ public static RoutePath validate(RoutePath input){
+  if(input==null||input.points()==null||input.points().size()<2||input.points().size()>10000)throw bad("Đường đi cần từ 2 đến 10.000 tọa độ.");
+  for(var p:input.points())if(p==null||p.size()!=2||!finite(p.get(0))||!finite(p.get(1))||Math.abs(p.get(0))>90||Math.abs(p.get(1))>180)throw bad("Tọa độ không hợp lệ.");
+  double length=0;for(int i=1;i<input.points().size();i++){double d=distance(input.points().get(i-1),input.points().get(i));if(d>10000)throw bad("Các điểm đường đi cách nhau quá 10 km.");length+=d;}
+  if(length<10||length>500000)throw bad("Độ dài tuyến phải từ 10 m đến 500 km.");
+  if(input.stops()==null||input.stops().size()<2||input.stops().size()>100)throw bad("Cần ít nhất hai điểm dừng.");
+  int last=-1;Set<Long> ids=new HashSet<>();
+  for(var s:input.stops()){if(s==null||s.stopId()==null||s.stopId()<1||s.stopId()>9007199254740991L||!ids.add(s.stopId())||s.pointIndex()==null||s.pointIndex()<=last||s.pointIndex()>=input.points().size()||!finite(s.dwellSeconds())||s.dwellSeconds()<0||s.dwellSeconds()>3600)throw bad("Điểm dừng hoặc thứ tự không hợp lệ.");last=s.pointIndex();}
+  if(input.stops().get(0).pointIndex()!=0||last!=input.points().size()-1)throw bad("Điểm đầu và cuối phải khớp đường đi.");
+  double speed=input.defaultSpeedKph()==null?25:input.defaultSpeedKph();if(!Double.isFinite(speed)||speed<5||speed>80)throw bad("Vận tốc dự phòng phải từ 5 đến 80 km/h.");
+  return new RoutePath(input.points(),input.stops(),speed);
+ }
+ public static double[] lengths(RoutePath route){double[] out=new double[route.points().size()];for(int i=1;i<out.length;i++)out[i]=out[i-1]+distance(route.points().get(i-1),route.points().get(i));return out;}
+ public record Match(double progress,double off,double score){}
+ public static Match match(RoutePath route,List<Double> point,Double previous){
+  double[] lens=lengths(route);Match best=null;double cos=Math.max(.001,Math.cos(Math.toRadians(point.get(0))));
+  for(int i=1;i<route.points().size();i++){
+   var a=route.points().get(i-1);var b=route.points().get(i);
+   double ax=Math.toRadians(a.get(1)-point.get(1))*cos*R,ay=Math.toRadians(a.get(0)-point.get(0))*R,bx=Math.toRadians(b.get(1)-point.get(1))*cos*R,by=Math.toRadians(b.get(0)-point.get(0))*R;
+   double dx=bx-ax,dy=by-ay,den=dx*dx+dy*dy,t=den>0?Math.max(0,Math.min(1,-(ax*dx+ay*dy)/den)):0;
+   double off=Math.hypot(ax+t*dx,ay+t*dy),progress=lens[i-1]+t*(lens[i]-lens[i-1]);
+   if(previous!=null&&progress<previous-100)continue;
+   double score=off+(previous==null?0:Math.max(0,progress-previous-2000)*.2);
+   if(best==null||score<best.score())best=new Match(progress,off,score);
+  }
+  return best!=null&&best.off()<=150?best:null;
+ }
+ public static boolean apply(Session s,Point p){
+  Latest prev=s.latest;if(prev!=null&&p.timestamp()<=prev.timestamp())return false;
+  if(prev!=null&&distance(List.of(p.latitude(),p.longitude()),List.of(prev.latitude(),prev.longitude()))>Math.max(250,(p.timestamp()-prev.timestamp())/1000.0*45))return false;
+  Match m=s.route==null?null:match(s.route,List.of(p.latitude(),p.longitude()),prev==null?null:prev.progress());
+  Double progress=m==null?null:Math.max(prev==null||prev.progress()==null?0:prev.progress(),m.progress());
+  if(prev!=null&&m!=null&&prev.progress()!=null)s.distanceMeters+=Math.max(0,progress-prev.progress());
+  s.samples.removeIf(v->p.timestamp()-v.timestamp()>120000);
+  if(progress!=null)s.samples.add(new Sample(p.timestamp(),progress));
+  s.latest=new Latest(p.latitude(),p.longitude(),p.accuracy(),p.timestamp(),progress,s.route!=null&&m==null);return true;
+ }
+ public static View view(Session s,long now,boolean geometry){
+  Latest p=s.latest;boolean stale=p==null||now-p.timestamp()>90000;List<Eta> etas=new ArrayList<>();Double speedKph=null;
+  if(s.route!=null&&p!=null&&!stale&&!p.offRoute()&&p.progress()!=null){
+   Sample first=s.samples.stream().filter(v->p.timestamp()-v.timestamp()<=120000).findFirst().orElse(null);
+   double measured=first!=null&&p.timestamp()>first.timestamp()?(p.progress()-first.progress())/((p.timestamp()-first.timestamp())/1000.0):0;
+   boolean recent=measured>=1&&measured<=35;double speed=recent?measured:s.route.defaultSpeedKph()/3.6;speedKph=Math.round(speed*36)/10.0;
+   double[] lens=lengths(s.route);double dwell=0;
+   for(int i=0;i<s.route.stops().size();i++){
+    var stop=s.route.stops().get(i);double remaining=lens[stop.pointIndex()]-p.progress();
+    if(i<s.currentStopPosition||(s.inTransit&&i==s.currentStopPosition)||remaining< -50)continue;
+    double seconds=Math.max(0,remaining)/speed+dwell;dwell+=stop.dwellSeconds();
+    String name=s.stops.stream().filter(v->v.stopId().equals(stop.stopId())).map(Stop::name).findFirst().orElse(stop.stopId().toString());
+    etas.add(new Eta(stop.stopId(),name,Math.round(Math.max(0,remaining)),Math.round(seconds),Instant.ofEpochMilli(now+Math.round(seconds*1000)).toString(),recent?"RECENT_SPEED":"CONFIGURED_SPEED"));
+   }
+  }
+  return new View(s.sessionId,s.tripId,s.routeId,s.routeName,s.vehicle,p==null?null:new Position(p.latitude(),p.longitude(),p.accuracy(),Instant.ofEpochMilli(p.timestamp()).toString()),stale,p!=null&&p.offRoute(),Math.round(s.distanceMeters),speedKph,etas,geometry&&s.route!=null?s.route.points():List.of());
+ }
+}

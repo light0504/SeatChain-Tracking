@@ -1,0 +1,15 @@
+package vn.seatchain.tracking;
+import static vn.seatchain.tracking.Models.*;import static org.junit.jupiter.api.Assertions.*;
+import org.junit.jupiter.api.Test;import java.util.*;
+class GeometryTest {
+ static RoutePath route(){return Geometry.validate(new RoutePath(List.of(List.of(10.0,106.0),List.of(10.0,106.01),List.of(10.0,106.02)),List.of(new RouteStop(1L,0,60.0),new RouteStop(2L,1,30.0),new RouteStop(3L,2,0.0)),25.0));}
+ static Snapshot snapshot(){return new Snapshot("session-1",1L,2L,"A-B-C","51A",java.time.Instant.now().plusSeconds(3600).toString(),0,true,List.of(new Stop(1L,"A",0),new Stop(2L,"B",1),new Stop(3L,"C",2)));}
+ static Session session(){Session s=new Session();s.update(snapshot());s.route=route();return s;}
+ static Point point(String id,double lon,long time){return new Point(id,10.0,lon,5.0,time);}
+ @Test void routeValidation(){var r=route();assertThrows(Exception.class,()->Geometry.validate(new RoutePath(List.of(List.of(91.0,106.0),List.of(10.0,106.0)),r.stops(),25.0)));assertThrows(Exception.class,()->Geometry.validate(new RoutePath(r.points(),List.of(new RouteStop(1L,1,0.0),new RouteStop(2L,0,0.0)),25.0)));assertThrows(Exception.class,()->Geometry.validate(new RoutePath(r.points(),r.stops(),0.0)));assertThrows(Exception.class,()->Geometry.validate(new RoutePath(List.of(List.of(10.0,106.0),List.of(11.0,107.0)),r.stops(),25.0)));}
+ @Test void projectsOnRoute(){var m=Geometry.match(route(),List.of(10.0,106.005),null);assertNotNull(m);assertTrue(m.progress()>500&&m.progress()<600);assertNull(Geometry.match(route(),List.of(11.0,106.0),null));assertNull(Geometry.match(route(),List.of(10.0,106.0),2000.0));}
+ @Test void rejectsJumpsAndOldSamples(){Session s=session();long now=System.currentTimeMillis();assertTrue(Geometry.apply(s,point("point-01",106,now)));assertFalse(Geometry.apply(s,point("point-02",106.02,now+1000)));assertFalse(Geometry.apply(s,point("point-03",106,now-1)));assertEquals(now,s.latest.timestamp());}
+ @Test void etaUsesRecentSpeedAndSkipsDepartedStop(){Session s=session();long now=System.currentTimeMillis();Geometry.apply(s,point("point-01",106,now-60000));Geometry.apply(s,point("point-02",106.005,now));View v=Geometry.view(s,now,false);assertEquals(2,v.etas().size());assertEquals("B",v.etas().get(0).name());assertEquals("RECENT_SPEED",v.etas().get(0).basis());assertTrue(v.etas().get(1).seconds()>v.etas().get(0).seconds());assertTrue(v.geometry().isEmpty());assertEquals(3,Geometry.view(s,now,true).geometry().size());assertTrue(Geometry.view(s,now+91000,false).etas().isEmpty());}
+ @Test void noRouteDoesNotInventEta(){Session s=session();s.route=null;long now=System.currentTimeMillis();Geometry.apply(s,point("point-01",106,now));assertNotNull(Geometry.view(s,now,false).position());assertTrue(Geometry.view(s,now,false).etas().isEmpty());}
+ @Test void offRouteSuppressesEta(){Session s=session();Geometry.apply(s,new Point("point-001",11.0,106.0,5.0,System.currentTimeMillis()));assertTrue(Geometry.view(s,System.currentTimeMillis(),false).offRoute());assertTrue(Geometry.view(s,System.currentTimeMillis(),false).etas().isEmpty());}
+}
