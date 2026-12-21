@@ -10,4 +10,6 @@ class CapstoneClientTest {
  @Test void readsMainBeEnvelopeWithoutLoginJwt(){var s=client.inspect("gps-token");assertEquals(1L,s.tripId());assertEquals(3,s.stops().size());}
  @Test void invalidClosedAndForbiddenTokensBecomeGone(){for(int code:new int[]{401,403,410}){status=code;ResponseStatusException e=assertThrows(ResponseStatusException.class,()->client.inspect("gps-token"));assertEquals(410,e.getStatusCode().value());}}
  @Test void malformedAndUnavailableMainBeRemainRetryable(){status=500;assertEquals(503,assertThrows(ResponseStatusException.class,()->client.inspect("gps-token")).getStatusCode().value());status=200;body="{}";assertEquals(503,assertThrows(ResponseStatusException.class,()->client.inspect("gps-token")).getStatusCode().value());}
+ @Test void additiveMainBeFieldsRemainCompatible()throws Exception{var json=new ObjectMapper();var envelope=json.createObjectNode();var data=json.valueToTree(GeometryTest.snapshot());((com.fasterxml.jackson.databind.node.ObjectNode)data).put("serverTime",java.time.Instant.now().toString());envelope.set("data",data);body=json.writeValueAsString(envelope);assertEquals(1L,client.inspect("gps-token").tripId());}
+
 }
