@@ -46,7 +46,7 @@ Mỗi lần gửi tối đa 100 mẫu và 512 KB; giới hạn 30 lần/phút/to
 
 ## ETA và cấu hình đường đi
 
-Cấu hình: `{points:[[lat,lon],...],stops:[{stopId,pointIndex,dwellSeconds}],defaultSpeedKph:25}`. `pointIndex` bắt đầu từ 0. Hai bến đầu/cuối phải khớp hai đầu polyline; điểm dừng theo đúng thứ tự tuyến do BE chính kiểm tra.
+Cấu hình: `{points:[[lat,lon],...],stops:[{stopId,pointIndex}],defaultSpeedKph:25}`. `pointIndex` bắt đầu từ 0. Hai bến đầu/cuối phải khớp hai đầu polyline; điểm dừng theo đúng thứ tự tuyến do BE chính kiểm tra.
 
 Phiên chụp đường đi khi lần đầu có cấu hình hợp lệ. Sửa cấu hình không thay đường đi của phiên đang chạy. Chưa cấu hình vẫn nhận vị trí nhưng không tạo ETA giả.
 
@@ -88,3 +88,9 @@ Triển khai BE chính với V10 trước, rồi tracking để Flyway áp dụn
 ### Gửi bù khi đóng chuyến
 
 Tracking xác thực qua `/api/tracking/upload-session`. Nếu capstone cũ chưa có API này, fallback `/api/tracking/session` chỉ hỗ trợ phiên còn hoạt động. BE chính V10 lưu thời điểm đóng chuyến/ngắt phiên. Mẫu ghi trước hoặc đúng mốc đó có thể gửi bù bằng token hiện tại còn hạn; mẫu sau mốc được ACK để dọn hàng đợi nhưng không lưu. Token bị thay bằng thiết bị khác vẫn bị từ chối. Không khôi phục vị trí live của chuyến đã kết thúc.
+
+## Trạng thái vận hành và ETA
+
+Xe chỉ được coi là đang di chuyển khi `inTransit` từ BE chính là `true`, sau thao tác di chuyển của tài xế. Khi dừng tại bến, không trả ETA đến các bến tiếp theo vì chưa biết thời điểm rời bến. Khi tài xế khởi hành, ETA chỉ tính quãng đường còn lại/vận tốc; không cộng thời gian dừng dự kiến. Các giá trị `dwellSeconds` trong JSON cũ được bỏ qua, không cần đổi schema hoặc sửa migration đã triển khai.
+
+BE chính có thể gửi trạng thái hiện tại qua `POST /v1/live` (danh sách `tripId`, `sessionId`, `currentStopPosition`, `inTransit`) hoặc hai tham số `inTransit` và `currentStopPosition` trên GET `/v1/trips/{id}` và `/path`. Các API này vẫn cần khóa nội bộ; không chờ mẫu GPS mới và không ghi đè snapshot đã lưu. Tải lên GPS không tự chuyển trạng thái vận hành. Cập nhật tracking trước, rồi BE chính và FE; payload tuyến cũ vẫn được chấp nhận.

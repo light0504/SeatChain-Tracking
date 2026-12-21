@@ -31,6 +31,24 @@ public class TrackingService {
  public RoutePath saveRoute(long id,RoutePath route){return store.saveRoute(id,Geometry.validate(route));}
  public View trip(long id,boolean path){Session s=store.trip(id);return s==null?null:Geometry.view(s,System.currentTimeMillis(),path);}
  public List<View> live(){long now=System.currentTimeMillis();return store.live(now).stream().map(s->Geometry.view(s,now,false)).toList();}
+ public View trip(long id,boolean path,Boolean inTransit,Integer currentStopPosition){
+  if((inTransit==null)!=(currentStopPosition==null))throw bad("Thiếu trạng thái vận hành chuyến.");
+  if(inTransit==null)return trip(id,path);
+  validatePosition(currentStopPosition);Session s=store.trip(id);
+  return s==null?null:Geometry.view(s,System.currentTimeMillis(),path,inTransit,currentStopPosition);
+ }
+ public List<View> live(List<TripState> states){
+  if(states==null||states.size()>1000)throw bad("Danh sách chuyến không hợp lệ.");
+  Map<Long,TripState> selected=new HashMap<>();
+  for(TripState state:states){
+   if(state==null||state.tripId()==null||state.tripId()<1||state.sessionId()==null||state.sessionId().isBlank()||state.sessionId().length()>64||selected.putIfAbsent(state.tripId(),state)!=null)throw bad("Trạng thái chuyến không hợp lệ.");
+   validatePosition(state.currentStopPosition());
+  }
+  if(selected.isEmpty())return List.of();long now=System.currentTimeMillis();List<View> result=new ArrayList<>();
+  for(Session s:store.live(now)){TripState state=selected.get(s.tripId);if(state!=null&&state.sessionId().equals(s.sessionId))result.add(Geometry.view(s,now,false,state.inTransit(),state.currentStopPosition()));}
+  return result;
+ }
+ private void validatePosition(int position){if(position< -1||position>=100)throw bad("Điểm dừng hiện tại không hợp lệ.");}
  public Journeys journeys(java.time.LocalDate from,java.time.LocalDate to,int page){
   if(to.isBefore(from)||java.time.temporal.ChronoUnit.DAYS.between(from,to)>31||page<0||page>100000)throw bad("Khoảng ngày hoặc trang không hợp lệ.");
   var zone=java.time.ZoneId.of("Asia/Ho_Chi_Minh");return store.journeys(from.atStartOfDay(zone).toInstant().toEpochMilli(),to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),page);

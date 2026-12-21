@@ -19,4 +19,9 @@ class GeometryTest {
 
  @Test void stationaryBusDoesNotDisplayConfiguredDrivingSpeed(){Session s=session();long now=System.currentTimeMillis();Geometry.apply(s,point("point-01",106,now-60000));Geometry.apply(s,point("point-02",106,now));assertEquals(0.0,Geometry.view(s,now,false).speedKph());assertEquals("CONFIGURED_SPEED",Geometry.view(s,now,false).etas().get(0).basis());}
 
+
+ @Test void noDwellIsAddedToRemainingDrivingTime(){Session s=session();long now=System.currentTimeMillis();Geometry.apply(s,point("point-01",106,now));View view=Geometry.view(s,now,false);double[] lens=Geometry.lengths(s.route);assertEquals(2,view.etas().size());assertEquals(Math.round(lens[2]/(25.0/3.6)),view.etas().get(1).seconds());}
+ @Test void gpsMovementNeverStartsTripWhileDriverIsStopped(){Session s=session();s.inTransit=false;long now=System.currentTimeMillis();Geometry.apply(s,point("point-01",106,now-60000));Geometry.apply(s,point("point-02",106.005,now));View stopped=Geometry.view(s,now,false);assertFalse(stopped.inTransit());assertTrue(stopped.etas().isEmpty());View departed=Geometry.view(s,now,false,true,0);assertTrue(departed.inTransit());assertEquals(2,departed.etas().size());assertFalse(s.inTransit);}
+ @Test void arrivingAtAStopSuppressesEtasAndLeavingUsesDrivingTimeOnly(){Session s=session();long now=System.currentTimeMillis();Geometry.apply(s,point("point-01",106.01,now));assertTrue(Geometry.view(s,now,false,false,1).etas().isEmpty());View departure=Geometry.view(s,now,false,true,1);assertEquals(1,departure.etas().size());assertEquals(3L,departure.etas().get(0).stopId());}
+ @Test void changingOperationalStateResetsDrivingSpeedWindow(){Session s=session();long now=System.currentTimeMillis();Geometry.apply(s,point("point-01",106,now));assertFalse(s.samples.isEmpty());s.update(new Snapshot("session-1",1L,2L,"A-B-C","51A",s.expiresAt,1,false,s.stops));assertTrue(s.samples.isEmpty());}
 }

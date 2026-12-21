@@ -46,4 +46,27 @@ class TrackingApiTest {
 
  @Test void lateUploadOnlyKeepsSamplesBeforeTripEnd()throws Exception{long now=System.currentTimeMillis();Snapshot live=GeometryTest.snapshot();Snapshot archive=new Snapshot(live.sessionId(),live.tripId(),live.routeId(),live.routeName(),live.vehicle(),live.expiresAt(),2,false,live.stops(),false,java.time.Instant.ofEpochMilli(now-10000).toString());when(capstone.inspect(anyString())).thenReturn(archive);Batch b=new Batch(List.of(GeometryTest.point("before-001",106,now-20000),GeometryTest.point("after-0001",106.01,now)));var response=mvc.perform(upload(b)).andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false)).andExpect(jsonPath("$.ack.length()").value(2)).andReturn();assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM tracking_points",Integer.class));assertEquals(now-20000,store.session("session-1").latest.timestamp());}
 
+
+ @Test void routesDoNotRequireOrReturnEstimatedDwell()throws Exception{
+  String route="{\"points\":[[10,106],[10,106.01],[10,106.02]],\"stops\":[{\"stopId\":1,\"pointIndex\":0},{\"stopId\":2,\"pointIndex\":1},{\"stopId\":3,\"pointIndex\":2}],\"defaultSpeedKph\":25}";
+  mvc.perform(put("/v1/routes/2").header("X-Internal-Key",key).contentType(MediaType.APPLICATION_JSON).content(route)).andExpect(status().isOk()).andExpect(jsonPath("$.stops[0].dwellSeconds").doesNotExist());
+  String legacy=route.replace("\"pointIndex\":1","\"pointIndex\":1,\"dwellSeconds\":600");
+  jdbc.update("UPDATE tracking_routes SET body=? WHERE route_id=2",legacy);
+  mvc.perform(get("/v1/routes/2").header("X-Internal-Key",key)).andExpect(status().isOk()).andExpect(jsonPath("$.stops[1].dwellSeconds").doesNotExist());
+ }
+ @Test void currentDriverStateOverridesGpsSnapshotWithoutWaitingForAnotherFix()throws Exception{
+  service.ingest(token,batch());
+  var stopped=List.of(new TripState(1L,"session-1",1,false));
+  mvc.perform(post("/v1/live").header("X-Internal-Key",key).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(stopped))).andExpect(status().isOk()).andExpect(jsonPath("$[0].inTransit").value(false)).andExpect(jsonPath("$[0].etas").isEmpty());
+  mvc.perform(get("/v1/trips/1").param("inTransit","false").param("currentStopPosition","1").header("X-Internal-Key",key)).andExpect(jsonPath("$.etas").isEmpty()).andExpect(jsonPath("$.currentStopPosition").value(1));
+  mvc.perform(get("/v1/trips/1").param("inTransit","true").param("currentStopPosition","1").header("X-Internal-Key",key)).andExpect(jsonPath("$.inTransit").value(true)).andExpect(jsonPath("$.etas.length()").value(1)).andExpect(jsonPath("$.etas[0].stopId").value(3));
+  assertTrue(store.trip(1).inTransit);assertEquals(0,store.trip(1).currentStopPosition);
+ }
+ @Test void liveOperationalContextIsAuthenticatedAndSessionBound()throws Exception{
+  service.ingest(token,batch());String body=json.writeValueAsString(List.of(new TripState(1L,"replaced",0,true)));
+  mvc.perform(post("/v1/live").contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isUnauthorized());
+  mvc.perform(post("/v1/live").header("X-Internal-Key",key).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andExpect(content().json("[]"));
+  mvc.perform(get("/v1/trips/1").param("inTransit","true").header("X-Internal-Key",key)).andExpect(status().isBadRequest());
+  mvc.perform(get("/v1/trips/1").param("inTransit","true").param("currentStopPosition","100").header("X-Internal-Key",key)).andExpect(status().isBadRequest());
+ }
 }

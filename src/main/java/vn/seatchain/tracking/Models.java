@@ -2,7 +2,11 @@ package vn.seatchain.tracking;
 import java.util.*;
 public final class Models {
  private Models(){}
- public record RouteStop(Long stopId,Integer pointIndex,Double dwellSeconds){}
+ @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown=true)
+ public record RouteStop(Long stopId,Integer pointIndex){
+  // Legacy callers may still supply dwell; it is ignored, never used or returned.
+  public RouteStop(Long stopId,Integer pointIndex,Double ignoredDwellSeconds){this(stopId,pointIndex);}
+ }
  public record RoutePath(List<List<Double>> points,List<RouteStop> stops,Double defaultSpeedKph){}
  public record Point(String id,Double latitude,Double longitude,Double accuracy,Long timestamp){}
  public record Batch(List<Point> points){}
@@ -15,7 +19,8 @@ public final class Models {
  public record Latest(double latitude,double longitude,double accuracy,long timestamp,Double progress,boolean offRoute){}
  public record Position(double latitude,double longitude,double accuracy,String recordedAt){}
  public record Eta(Long stopId,String name,long remainingMeters,long seconds,String arrivalAt,String basis){}
- public record View(String sessionId,Long tripId,Long routeId,String routeName,String vehicle,Position position,boolean stale,boolean offRoute,long distanceMeters,Double speedKph,List<Eta> etas,List<List<Double>> geometry,boolean routeConfigured,boolean gapDetected,String serverTime){}
+ public record View(String sessionId,Long tripId,Long routeId,String routeName,String vehicle,Position position,boolean stale,boolean offRoute,long distanceMeters,Double speedKph,List<Eta> etas,List<List<Double>> geometry,boolean routeConfigured,boolean gapDetected,String serverTime,int currentStopPosition,boolean inTransit){}
+ public record TripState(Long tripId,String sessionId,int currentStopPosition,boolean inTransit){}
  public record Metrics(Long tripId,Long routeId,String routeName,String vehicle,String firstRecordedAt,String lastRecordedAt,long distanceMeters,long sampleCount,boolean gapDetected){}
  public record Journeys(List<Metrics> items,int page,int totalPages,long totalElements){}
  public record History(Metrics summary,List<List<List<Double>>> segments,List<List<Double>> geometry,boolean detailAvailable){}
@@ -27,6 +32,6 @@ public final class Models {
   public Double lastProgress;public Long lastMatchedAt;public boolean gapDetected;
   @com.fasterxml.jackson.annotation.JsonIgnore public boolean routeStored;
   public List<Sample> samples=new ArrayList<>();
-  public void update(Snapshot s){sessionId=s.sessionId();tripId=s.tripId();routeId=s.routeId();routeName=s.routeName();vehicle=s.vehicle();expiresAt=s.expiresAt();currentStopPosition=s.currentStopPosition();inTransit=s.inTransit();stops=s.stops()==null?List.of():s.stops();}
+  public void update(Snapshot s){if(inTransit!=s.inTransit()||currentStopPosition!=s.currentStopPosition())samples.clear();sessionId=s.sessionId();tripId=s.tripId();routeId=s.routeId();routeName=s.routeName();vehicle=s.vehicle();expiresAt=s.expiresAt();currentStopPosition=s.currentStopPosition();inTransit=s.inTransit();stops=s.stops()==null?List.of():s.stops();}
  }
 }
