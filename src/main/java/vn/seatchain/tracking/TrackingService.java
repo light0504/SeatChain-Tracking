@@ -17,16 +17,24 @@ public class TrackingService {
   long now=System.currentTimeMillis();limit(token,now);Snapshot snapshot=capstone.inspect(token);
   if(batch==null||batch.points()==null||batch.points().isEmpty()||batch.points().size()>100)throw bad("Mỗi lần gửi từ 1 đến 100 vị trí.");
   for(Point p:batch.points())if(p==null||p.id()==null||!p.id().matches("[a-zA-Z0-9-]{8,64}")||!finite(p.latitude())||Math.abs(p.latitude())>90||!finite(p.longitude())||Math.abs(p.longitude())>180||p.timestamp()==null||p.timestamp()>now+30000||p.timestamp()<now-86400000||!finite(p.accuracy())||p.accuracy()<0||p.accuracy()>10000)throw bad("Vị trí hoặc thời gian không hợp lệ.");
-  return store.locked(snapshot.sessionId(),()->{
+  return store.locked("trip-"+snapshot.tripId(),()->{
    Session saved=store.session(snapshot.sessionId());Session s=saved==null?new Session():saved;s.update(snapshot);
    if(s.route==null){RoutePath route=store.route(s.routeId);if(route!=null&&route.stops().stream().map(RouteStop::stopId).toList().equals(s.stops.stream().map(Stop::stopId).toList()))s.route=route;}
-   var ordered=batch.points().stream().sorted(Comparator.comparingLong(Point::timestamp)).toList();Set<String> fresh=store.points(s.sessionId,ordered);List<String> ack=new ArrayList<>();for(Point p:ordered){ack.add(p.id());if(fresh.remove(p.id())&&p.accuracy()<=100)Geometry.apply(s,p);}
-   store.save(s,now);return new Accepted(ack,Geometry.view(s,now,false),s.expiresAt);
+   long cutoff=snapshot.acceptUntil()==null?Long.MAX_VALUE:java.time.Instant.parse(snapshot.acceptUntil()).toEpochMilli();
+   var ordered=batch.points().stream().filter(p->p.timestamp()<=cutoff).sorted(Comparator.comparingLong(Point::timestamp)).toList();
+   Set<String> fresh=ordered.isEmpty()?new HashSet<>():store.points(s.sessionId,ordered);Map<String,Point> newPoints=new LinkedHashMap<>();for(Point p:ordered)if(fresh.contains(p.id()))newPoints.putIfAbsent(p.id(),p);
+   double before=s.distanceMeters;List<String> ack=batch.points().stream().map(Point::id).toList();for(Point p:ordered)if(fresh.remove(p.id())&&p.accuracy()<=100)Geometry.apply(s,p);
+   store.save(s,now);store.metrics(s,new ArrayList<>(newPoints.values()),s.distanceMeters-before,now);return new Accepted(ack,Geometry.view(s,now,false),s.expiresAt,!Boolean.FALSE.equals(snapshot.active()));
   });
  }
  public RoutePath route(long id){return store.route(id);}
  public RoutePath saveRoute(long id,RoutePath route){return store.saveRoute(id,Geometry.validate(route));}
  public View trip(long id,boolean path){Session s=store.trip(id);return s==null?null:Geometry.view(s,System.currentTimeMillis(),path);}
  public List<View> live(){long now=System.currentTimeMillis();return store.live(now).stream().map(s->Geometry.view(s,now,false)).toList();}
+ public Journeys journeys(java.time.LocalDate from,java.time.LocalDate to,int page){
+  if(to.isBefore(from)||java.time.temporal.ChronoUnit.DAYS.between(from,to)>31||page<0||page>100000)throw bad("Khoảng ngày hoặc trang không hợp lệ.");
+  var zone=java.time.ZoneId.of("Asia/Ho_Chi_Minh");return store.journeys(from.atStartOfDay(zone).toInstant().toEpochMilli(),to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),page);
+ }
+ public History history(long id){return store.history(id);}
  private ResponseStatusException bad(String m){return new ResponseStatusException(HttpStatus.BAD_REQUEST,m);}
 }

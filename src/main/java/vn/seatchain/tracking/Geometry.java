@@ -24,14 +24,15 @@ public final class Geometry {
  }
  public static double[] lengths(RoutePath route){double[] out=new double[route.points().size()];for(int i=1;i<out.length;i++)out[i]=out[i-1]+distance(route.points().get(i-1),route.points().get(i));return out;}
  public record Match(double progress,double off,double score){}
- public static Match match(RoutePath route,List<Double> point,Double previous){
+ public static Match match(RoutePath route,List<Double> point,Double previous){return match(route,point,previous,Double.POSITIVE_INFINITY);}
+ public static Match match(RoutePath route,List<Double> point,Double previous,double maxAdvance){
   double[] lens=lengths(route);Match best=null;double cos=Math.max(.001,Math.cos(Math.toRadians(point.get(0))));
   for(int i=1;i<route.points().size();i++){
    var a=route.points().get(i-1);var b=route.points().get(i);
    double ax=Math.toRadians(a.get(1)-point.get(1))*cos*R,ay=Math.toRadians(a.get(0)-point.get(0))*R,bx=Math.toRadians(b.get(1)-point.get(1))*cos*R,by=Math.toRadians(b.get(0)-point.get(0))*R;
    double dx=bx-ax,dy=by-ay,den=dx*dx+dy*dy,t=den>0?Math.max(0,Math.min(1,-(ax*dx+ay*dy)/den)):0;
    double off=Math.hypot(ax+t*dx,ay+t*dy),progress=lens[i-1]+t*(lens[i]-lens[i-1]);
-   if(previous!=null&&progress<previous-100)continue;
+   if(previous!=null&&(progress<previous-100||progress>previous+maxAdvance))continue;
    double score=off+(previous==null?0:Math.max(0,progress-previous-2000)*.2);
    if(best==null||score<best.score())best=new Match(progress,off,score);
   }
@@ -40,9 +41,12 @@ public final class Geometry {
  public static boolean apply(Session s,Point p){
   Latest prev=s.latest;if(prev!=null&&p.timestamp()<=prev.timestamp())return false;
   if(prev!=null&&distance(List.of(p.latitude(),p.longitude()),List.of(prev.latitude(),prev.longitude()))>Math.max(250,(p.timestamp()-prev.timestamp())/1000.0*45))return false;
-  Match m=s.route==null?null:match(s.route,List.of(p.latitude(),p.longitude()),prev==null?null:prev.progress());
-  Double progress=m==null?null:Math.max(prev==null||prev.progress()==null?0:prev.progress(),m.progress());
-  if(prev!=null&&m!=null&&prev.progress()!=null)s.distanceMeters+=Math.max(0,progress-prev.progress());
+  if(s.lastProgress==null&&prev!=null&&prev.progress()!=null){s.lastProgress=prev.progress();s.lastMatchedAt=prev.timestamp();}
+  double advance=s.lastMatchedAt==null?Double.POSITIVE_INFINITY:Math.max(250,(p.timestamp()-s.lastMatchedAt)/1000.0*45);
+  Match m=s.route==null?null:match(s.route,List.of(p.latitude(),p.longitude()),s.lastProgress,advance);
+  Double progress=m==null?null:Math.max(s.lastProgress==null?0:s.lastProgress,m.progress());
+  if(prev!=null&&p.timestamp()-prev.timestamp()>90000){s.gapDetected=true;s.samples.clear();}
+  if(m!=null){if(s.lastProgress==null&&m.progress()>200)s.gapDetected=true;if(s.lastProgress!=null)s.distanceMeters+=Math.max(0,progress-s.lastProgress);s.lastProgress=progress;s.lastMatchedAt=p.timestamp();}
   s.samples.removeIf(v->p.timestamp()-v.timestamp()>120000);
   if(progress!=null)s.samples.add(new Sample(p.timestamp(),progress));
   s.latest=new Latest(p.latitude(),p.longitude(),p.accuracy(),p.timestamp(),progress,s.route!=null&&m==null);return true;
@@ -52,7 +56,7 @@ public final class Geometry {
   if(s.route!=null&&p!=null&&!stale&&!p.offRoute()&&p.progress()!=null){
    Sample first=s.samples.stream().filter(v->p.timestamp()-v.timestamp()<=120000).findFirst().orElse(null);
    double measured=first!=null&&p.timestamp()>first.timestamp()?(p.progress()-first.progress())/((p.timestamp()-first.timestamp())/1000.0):0;
-   boolean recent=measured>=1&&measured<=35;double speed=recent?measured:s.route.defaultSpeedKph()/3.6;speedKph=Math.round(speed*36)/10.0;
+   boolean enough=first!=null&&p.timestamp()-first.timestamp()>=5000;boolean recent=enough&&measured>=1&&measured<=35;double speed=recent?measured:s.route.defaultSpeedKph()/3.6;speedKph=enough&&measured>=0&&measured<=35?Math.round(measured*36)/10.0:null;
    double[] lens=lengths(s.route);double dwell=0;
    for(int i=0;i<s.route.stops().size();i++){
     var stop=s.route.stops().get(i);double remaining=lens[stop.pointIndex()]-p.progress();
@@ -62,6 +66,6 @@ public final class Geometry {
     etas.add(new Eta(stop.stopId(),name,Math.round(Math.max(0,remaining)),Math.round(seconds),Instant.ofEpochMilli(now+Math.round(seconds*1000)).toString(),recent?"RECENT_SPEED":"CONFIGURED_SPEED"));
    }
   }
-  return new View(s.sessionId,s.tripId,s.routeId,s.routeName,s.vehicle,p==null?null:new Position(p.latitude(),p.longitude(),p.accuracy(),Instant.ofEpochMilli(p.timestamp()).toString()),stale,p!=null&&p.offRoute(),Math.round(s.distanceMeters),speedKph,etas,geometry&&s.route!=null?s.route.points():List.of());
+  return new View(s.sessionId,s.tripId,s.routeId,s.routeName,s.vehicle,p==null?null:new Position(p.latitude(),p.longitude(),p.accuracy(),Instant.ofEpochMilli(p.timestamp()).toString()),stale,p!=null&&p.offRoute(),Math.round(s.distanceMeters),speedKph,etas,geometry&&s.route!=null?s.route.points():List.of(),s.route!=null,s.gapDetected,Instant.ofEpochMilli(now).toString());
  }
 }

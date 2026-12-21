@@ -6,7 +6,7 @@ Backend GPS độc lập dùng **Spring Boot 3.5.0, Java 17, Maven và PostgreSQ
 
 - JDK 17 và Maven 3.9+.
 - Một database PostgreSQL riêng, ví dụ `fbus_tracking`. **Không dùng chung database/Flyway history của BE capstone.**
-- BE capstone đã áp dụng V9 và cung cấp các API `/api/tracking/*`.
+- BE capstone đã áp dụng V10 và cung cấp các API `/api/tracking/*`.
 
 ## Chạy local
 
@@ -70,3 +70,21 @@ Khi deploy dùng HTTPS, không ghi mã kích hoạt/token vào log. App GPS ch�
 ## Swagger
 
 Mở `/swagger-ui/index.html`, OpenAPI JSON tại `/v3/api-docs`. Tài liệu không yêu cầu đăng nhập; dữ liệu GPS vẫn kiểm tra quyền như trước. Nút **Authorize** có hai loại khóa: `gpsToken` gửi qua `X-Tracking-Token` và `internalKey` gửi qua `X-Internal-Key`. Không dùng JWT đăng nhập thay cho token GPS.
+
+## Hoàn thiện GPS
+
+- V2 tách polyline cố định sang `route_body`, không ghi lại đường đi trong payload vị trí mỗi lần cập nhật. Snapshot cũ được nâng cấp khi ghi tiếp.
+- V3 lưu tổng hợp theo chuyến trong `tracking_trip_metrics`; dọn tọa độ sau `GPS_RETENTION_DAYS` không xóa tổng quãng đường/lượt GPS.
+- V4 nhận dữ liệu cũ còn trong thời hạn lưu để bổ sung tổng hợp; chạy lại không nhân đôi số liệu.
+- `GET /v1/journeys?from=YYYY-MM-DD&to=YYYY-MM-DD&page=0`: lịch sử theo ngày bắt đầu ghi nhận, tối đa khoảng 31 ngày, cố định 10 mục/trang.
+- `GET /v1/trips/{id}/history`: tổng hợp, đường đi và vệt GPS đã lấy mẫu; tối đa 2.000 điểm trả về. Các khoảng ngắt tín hiệu được tách đoạn, không vẽ đường giả nối qua khoảng trống. Hai API đều dùng khóa nội bộ.
+- Giữ tiến độ ghép tuyến qua lần lệch tuyến; loại bước nhảy trên đường không phù hợp thời gian. Mất tín hiệu trên 90 giây làm mới cửa sổ vận tốc và đánh dấu hành trình thiếu dữ liệu.
+- `speedKph` là vận tốc suy từ mẫu, xe đứng yên trả 0; vận tốc dự phòng chỉ dùng cho ETA và được ghi trong `basis`.
+- Số km là ước tính từ phần đường GPS đã ghi, không tự lấp dữ liệu bị mất. Đổi thiết bị giữa chuyến có thể để lại khoảng chưa ghi; UI đánh dấu thiếu GPS.
+- Kiểm thử HTTP cục bộ kiểm tra cấu hình tuyến → gửi tọa độ → ETA → gửi lại → lịch sử → chuyến kết thúc, không dùng database hoặc tọa độ production.
+
+Triển khai BE chính với V10 trước, rồi tracking để Flyway áp dụng V2–V4, cuối cùng web và các app. Không sửa V1 đã triển khai. Kiểm tra thực địa sau build trên Android/iOS vẫn cần thiết; kiểm thử Java và đóng gói JS không chứng minh hệ điều hành sẽ duy trì GPS khi bị buộc dừng ứng dụng.
+
+### Gửi bù khi đóng chuyến
+
+Tracking xác thực qua `/api/tracking/upload-session`. Nếu capstone cũ chưa có API này, fallback `/api/tracking/session` chỉ hỗ trợ phiên còn hoạt động. BE chính V10 lưu thời điểm đóng chuyến/ngắt phiên. Mẫu ghi trước hoặc đúng mốc đó có thể gửi bù bằng token hiện tại còn hạn; mẫu sau mốc được ACK để dọn hàng đợi nhưng không lưu. Token bị thay bằng thiết bị khác vẫn bị từ chối. Không khôi phục vị trí live của chuyến đã kết thúc.
