@@ -45,13 +45,17 @@ public class TrackingService {
    validatePosition(state.currentStopPosition());
   }
   if(selected.isEmpty())return List.of();long now=System.currentTimeMillis();List<View> result=new ArrayList<>();
-  for(Session s:store.live(now)){TripState state=selected.get(s.tripId);if(state!=null&&state.sessionId().equals(s.sessionId))result.add(Geometry.view(s,now,false,state.inTransit(),state.currentStopPosition()));}
+  for(Session s:store.requestedSessions(selected.values().stream().map(TripState::sessionId).collect(java.util.stream.Collectors.toSet()))){TripState state=selected.get(s.tripId);if(state!=null&&state.sessionId().equals(s.sessionId))result.add(Geometry.view(s,now,false,state.inTransit(),state.currentStopPosition()));}
   return result;
  }
  private void validatePosition(int position){if(position< -1||position>=100)throw bad("Điểm dừng hiện tại không hợp lệ.");}
  public Journeys journeys(java.time.LocalDate from,java.time.LocalDate to,int page){
   if(to.isBefore(from)||java.time.temporal.ChronoUnit.DAYS.between(from,to)>31||page<0||page>100000)throw bad("Khoảng ngày hoặc trang không hợp lệ.");
   var zone=java.time.ZoneId.of("Asia/Ho_Chi_Minh");return store.journeys(from.atStartOfDay(zone).toInstant().toEpochMilli(),to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),page);
+ }
+ public List<Metrics> metricsForTrips(List<Long> ids){
+  if(ids==null||ids.size()>100||ids.stream().anyMatch(id->id==null||id<1))throw bad("Danh sách chuyến không hợp lệ.");
+  return store.metricsForTrips(new LinkedHashSet<>(ids));
  }
  public History history(long id){return store.history(id);}
  private ResponseStatusException bad(String m){return new ResponseStatusException(HttpStatus.BAD_REQUEST,m);}

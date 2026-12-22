@@ -38,6 +38,24 @@ class TrackingApiTest {
 
  @Test void immutableRouteIsStoredOnceOutsideUpdatingPayload(){service.ingest(token,batch());String body=jdbc.queryForObject("SELECT body FROM tracking_snapshots WHERE session_id='session-1'",String.class);assertFalse(body.contains("\"route\":"));assertNotNull(jdbc.queryForObject("SELECT route_body FROM tracking_snapshots WHERE session_id='session-1'",String.class));}
  @Test void historyRemainsCompactAndMetricsDoNotDuplicateReplay()throws Exception{Batch b=batch();service.ingest(token,b);service.ingest(token,b);assertEquals(1,store.history(1).summary().sampleCount());assertTrue(store.history(1).detailAvailable());mvc.perform(get("/v1/trips/1/history").header("X-Internal-Key",key)).andExpect(status().isOk()).andExpect(jsonPath("$.summary.tripId").value(1));mvc.perform(get("/v1/trips/1/history")).andExpect(status().isUnauthorized());}
+ @Test void historyExposesEndpointTimesAndRouteStopsWithoutChangingRawCoordinates(){
+  long now=System.currentTimeMillis();
+  service.ingest(token,new Batch(List.of(GeometryTest.point("point-001",106,now-60000),GeometryTest.point("point-002",106.005,now))));
+  History history=store.history(1);
+  assertEquals(List.of(10.0,106.0),history.segments().get(0).get(0));
+  assertEquals(List.of(new TraceEndpoint(0,true,java.time.Instant.ofEpochMilli(now-60000).toString()),new TraceEndpoint(0,false,java.time.Instant.ofEpochMilli(now).toString())),history.traceEndpoints());
+  assertEquals(List.of(new MapStop("A",0,1L),new MapStop("B",1,2L),new MapStop("C",2,3L)),history.routeStops());
+  assertEquals(List.of(List.of(now-60000,now)),history.sampleTimes());
+ }
+ @Test void headingAndDisplaySurviveSeparateUploads()throws Exception{
+  long now=System.currentTimeMillis();
+  service.ingest(token,new Batch(List.of(GeometryTest.point("first-001",106.001,now-20000))));
+  service.ingest(token,new Batch(List.of(GeometryTest.point("east-0001",106.0013,now-10000))));
+  mvc.perform(get("/v1/trips/1").header("X-Internal-Key",key)).andExpect(status().isOk())
+   .andExpect(jsonPath("$.position.headingDegrees").value(90.0))
+   .andExpect(jsonPath("$.position.display.matchedToRoute").value(true));
+  assertEquals(90.0,store.session("session-1").headingDegrees);
+ }
  @Test void metricsSurviveRawRetention(){long old=System.currentTimeMillis()-8*86400000L;Session s=GeometryTest.session();store.locked("trip-1",()->{Point p=GeometryTest.point("point-001",106,old);store.point(s.sessionId,p);store.save(s,old);store.metrics(s,List.of(p),100,old);return true;});store.prune(7);assertEquals(100,store.history(1).summary().distanceMeters());assertFalse(store.history(1).detailAvailable());}
  @Test void journeyDatePagingUsesSchoolDayAndRejectsLargeRanges()throws Exception{service.ingest(token,batch());String date=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toString();mvc.perform(get("/v1/journeys").header("X-Internal-Key",key).param("from",date).param("to",date)).andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1)).andExpect(jsonPath("$.items[0].sampleCount").value(1));mvc.perform(get("/v1/journeys").header("X-Internal-Key",key).param("from","2026-01-01").param("to","2026-12-31")).andExpect(status().isBadRequest());}
  @Test void reorderedBacklogDoesNotMoveLiveMarkerBackwards(){long now=System.currentTimeMillis();service.ingest(token,new Batch(List.of(GeometryTest.point("latest-001",106.01,now))));service.ingest(token,new Batch(List.of(GeometryTest.point("backlog-01",106,now-60000),GeometryTest.point("latest-002",106.011,now+10000))));assertEquals(106.011,store.session("session-1").latest.longitude());assertEquals(3,store.history(1).summary().sampleCount());}
@@ -68,5 +86,15 @@ class TrackingApiTest {
   mvc.perform(post("/v1/live").header("X-Internal-Key",key).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andExpect(content().json("[]"));
   mvc.perform(get("/v1/trips/1").param("inTransit","true").header("X-Internal-Key",key)).andExpect(status().isBadRequest());
   mvc.perform(get("/v1/trips/1").param("inTransit","true").param("currentStopPosition","100").header("X-Internal-Key",key)).andExpect(status().isBadRequest());
+ }
+ @Test void activeQueryKeepsLastFixEvenWhenSessionHasNotUploadedForADay(){
+  long old=System.currentTimeMillis()-2*86400000L;Session s=GeometryTest.session();Geometry.apply(s,GeometryTest.point("older-001",106.005,old));
+  store.locked("trip-1",()->{store.save(s,old);return true;});
+  var result=service.live(List.of(new TripState(1L,s.sessionId,0,false)));
+  assertEquals(1,result.size());assertTrue(result.get(0).stale());assertEquals(java.time.Instant.ofEpochMilli(old).toString(),result.get(0).position().recordedAt());assertTrue(result.get(0).etas().isEmpty());
+ }
+ @Test void batchedJourneyMetricsReturnsOnlyRequestedTrips()throws Exception{
+  service.ingest(token,batch());
+  mvc.perform(post("/v1/journeys/metrics").header("X-Internal-Key",key).contentType(MediaType.APPLICATION_JSON).content("[1,999]")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].tripId").value(1));
  }
 }

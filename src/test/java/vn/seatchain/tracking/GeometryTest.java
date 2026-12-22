@@ -24,4 +24,31 @@ class GeometryTest {
  @Test void gpsMovementNeverStartsTripWhileDriverIsStopped(){Session s=session();s.inTransit=false;long now=System.currentTimeMillis();Geometry.apply(s,point("point-01",106,now-60000));Geometry.apply(s,point("point-02",106.005,now));View stopped=Geometry.view(s,now,false);assertFalse(stopped.inTransit());assertTrue(stopped.etas().isEmpty());View departed=Geometry.view(s,now,false,true,0);assertTrue(departed.inTransit());assertEquals(2,departed.etas().size());assertFalse(s.inTransit);}
  @Test void arrivingAtAStopSuppressesEtasAndLeavingUsesDrivingTimeOnly(){Session s=session();long now=System.currentTimeMillis();Geometry.apply(s,point("point-01",106.01,now));assertTrue(Geometry.view(s,now,false,false,1).etas().isEmpty());View departure=Geometry.view(s,now,false,true,1);assertEquals(1,departure.etas().size());assertEquals(3L,departure.etas().get(0).stopId());}
  @Test void changingOperationalStateResetsDrivingSpeedWindow(){Session s=session();long now=System.currentTimeMillis();Geometry.apply(s,point("point-01",106,now));assertFalse(s.samples.isEmpty());s.update(new Snapshot("session-1",1L,2L,"A-B-C","51A",s.expiresAt,1,false,s.stops));assertTrue(s.samples.isEmpty());}
+ @Test void displaySnapsSmallDriftButSeparatesSustainedDeviationAndRejoins(){
+  Session s=session();long now=System.currentTimeMillis();
+  Geometry.apply(s,new Point("near-0001",10.0001,106.001,5.0,now));
+  assertTrue(s.display.matchedToRoute());assertEquals(10.0,s.display.latitude());
+  Geometry.apply(s,new Point("noisy-001",10.0008,106.0012,5.0,now+10000));
+  assertTrue(s.display.matchedToRoute());assertEquals(10.0,s.display.latitude());
+  Geometry.apply(s,new Point("near-0002",10.0001,106.0014,5.0,now+20000));
+  assertTrue(s.display.matchedToRoute());assertEquals(90.0,s.headingDegrees);
+  Geometry.apply(s,new Point("outside-1",10.0006,106.0016,5.0,now+30000));
+  assertTrue(s.display.matchedToRoute());
+  Geometry.apply(s,new Point("outside-2",10.0008,106.0018,5.0,now+40000));
+  assertFalse(s.display.matchedToRoute());assertEquals(10.0008,s.display.latitude());
+  Geometry.apply(s,new Point("return-01",10.0001,106.002,5.0,now+50000));
+  assertFalse(s.display.matchedToRoute());
+  Geometry.apply(s,new Point("return-02",10.0001,106.0022,5.0,now+60000));
+  assertTrue(s.display.matchedToRoute());assertEquals(10.0,s.display.latitude());
+  assertEquals(10.0001,s.latest.latitude());
+ }
+ @Test void vehicleHeadingFollowsMovementInBothDirectionsAndRejectsStationaryJitter(){
+  Session s=session();long now=System.currentTimeMillis();
+  Geometry.apply(s,point("first-001",106.001,now));assertNull(s.headingDegrees);
+  Geometry.apply(s,point("east-0001",106.0013,now+10000));assertEquals(90.0,s.headingDegrees);
+  Geometry.apply(s,point("jitter-01",106.00129,now+20000));assertEquals(90.0,s.headingDegrees);
+  Geometry.apply(s,point("west-0001",106.001,now+30000));assertEquals(270.0,s.headingDegrees);
+  Position position=Geometry.view(s,now+30000,false).position();assertEquals(270.0,position.headingDegrees());assertTrue(position.display().matchedToRoute());
+  Geometry.apply(s,point("gap-00001",106.001,now+150000));assertNull(s.headingDegrees);
+ }
 }

@@ -23,33 +23,77 @@ public final class Geometry {
   return new RoutePath(input.points(),input.stops(),speed);
  }
  public static double[] lengths(RoutePath route){double[] out=new double[route.points().size()];for(int i=1;i<out.length;i++)out[i]=out[i-1]+distance(route.points().get(i-1),route.points().get(i));return out;}
- public record Match(double progress,double off,double score){}
+ private static final double INITIAL_MATCH_METERS=35, LEAVE_METERS=45, REJOIN_METERS=25, HOLD_METERS=70;
+ public record Match(double progress,double off,double score,double latitude,double longitude){}
+ private record RouteMatches(Match progress,Match nearest){}
  public static Match match(RoutePath route,List<Double> point,Double previous){return match(route,point,previous,Double.POSITIVE_INFINITY);}
- public static Match match(RoutePath route,List<Double> point,Double previous,double maxAdvance){
-  double[] lens=lengths(route);Match best=null;double cos=Math.max(.001,Math.cos(Math.toRadians(point.get(0))));
+ public static Match match(RoutePath route,List<Double> point,Double previous,double maxAdvance){return scan(route,point,previous,maxAdvance).progress();}
+ private static RouteMatches scan(RoutePath route,List<Double> point,Double previous,double maxAdvance){
+  double[] lens=lengths(route);Match best=null,nearest=null;double cos=Math.max(.001,Math.cos(Math.toRadians(point.get(0))));
   for(int i=1;i<route.points().size();i++){
    var a=route.points().get(i-1);var b=route.points().get(i);
    double ax=Math.toRadians(a.get(1)-point.get(1))*cos*R,ay=Math.toRadians(a.get(0)-point.get(0))*R,bx=Math.toRadians(b.get(1)-point.get(1))*cos*R,by=Math.toRadians(b.get(0)-point.get(0))*R;
    double dx=bx-ax,dy=by-ay,den=dx*dx+dy*dy,t=den>0?Math.max(0,Math.min(1,-(ax*dx+ay*dy)/den)):0;
    double off=Math.hypot(ax+t*dx,ay+t*dy),progress=lens[i-1]+t*(lens[i]-lens[i-1]);
-   if(previous!=null&&(progress<previous-100||progress>previous+maxAdvance))continue;
    double score=off+(previous==null?0:Math.max(0,progress-previous-2000)*.2);
-   if(best==null||score<best.score())best=new Match(progress,off,score);
+   double lat=a.get(0)+t*(b.get(0)-a.get(0)),lon=a.get(1)+t*(b.get(1)-a.get(1));
+   if(nearest==null||off<nearest.off())nearest=new Match(progress,off,score,lat,lon);
+   if(previous!=null&&(progress<previous-100||progress>previous+maxAdvance))continue;
+   if(best==null||score<best.score())best=new Match(progress,off,score,lat,lon);
   }
-  return best!=null&&best.off()<=150?best:null;
+  return new RouteMatches(best!=null&&best.off()<=150?best:null,nearest);
+ }
+ private static DisplayFix snapped(Match nearest){return new DisplayFix(nearest.latitude(),nearest.longitude(),true);}
+ private static DisplayFix raw(Point p){return new DisplayFix(p.latitude(),p.longitude(),false);}
+ private static void updateDisplay(Session s,Point p,Match nearest,boolean gap){
+  if(nearest==null||s.display==null||gap){
+   s.outsideSamples=0;s.insideSamples=0;
+   s.display=nearest!=null&&nearest.off()<=INITIAL_MATCH_METERS?snapped(nearest):raw(p);
+   return;
+  }
+  if(s.display.matchedToRoute()){
+   s.outsideSamples=nearest.off()>LEAVE_METERS?s.outsideSamples+1:0;
+   if(s.outsideSamples>=2){s.display=raw(p);s.outsideSamples=0;}
+   else if(nearest.off()<=HOLD_METERS)s.display=snapped(nearest);
+  }else{
+   s.insideSamples=nearest.off()<=REJOIN_METERS?s.insideSamples+1:0;
+   if(s.insideSamples>=2){s.display=snapped(nearest);s.insideSamples=0;}
+   else s.display=raw(p);
+  }
+ }
+ private static void updateHeading(Session s,Point p,boolean gap){
+  DisplayFix display=s.display;HeadingAnchor anchor=s.headingAnchor;
+  HeadingAnchor next=new HeadingAnchor(display.latitude(),display.longitude(),p.accuracy(),p.timestamp());
+  if(gap)s.headingDegrees=null;
+  if(anchor==null||gap||p.timestamp()-anchor.timestamp()>90000||anchor.accuracy()>50){s.headingAnchor=next;return;}
+  if(p.accuracy()>50)return;
+  double minimum=Math.max(12,Math.min(30,(anchor.accuracy()+p.accuracy())/2));
+  double moved=distance(List.of(anchor.latitude(),anchor.longitude()),List.of(next.latitude(),next.longitude()));
+  if(moved<minimum)return;
+  double lat1=Math.toRadians(anchor.latitude()),lat2=Math.toRadians(next.latitude()),lon=Math.toRadians(next.longitude()-anchor.longitude());
+  double y=Math.sin(lon)*Math.cos(lat2),x=Math.cos(lat1)*Math.sin(lat2)-Math.sin(lat1)*Math.cos(lat2)*Math.cos(lon);
+  s.headingDegrees=(double)(Math.round(Math.toDegrees(Math.atan2(y,x))+360)%360);s.headingAnchor=next;
  }
  public static boolean apply(Session s,Point p){
   Latest prev=s.latest;if(prev!=null&&p.timestamp()<=prev.timestamp())return false;
   if(prev!=null&&distance(List.of(p.latitude(),p.longitude()),List.of(prev.latitude(),prev.longitude()))>Math.max(250,(p.timestamp()-prev.timestamp())/1000.0*45))return false;
   if(s.lastProgress==null&&prev!=null&&prev.progress()!=null){s.lastProgress=prev.progress();s.lastMatchedAt=prev.timestamp();}
   double advance=s.lastMatchedAt==null?Double.POSITIVE_INFINITY:Math.max(250,(p.timestamp()-s.lastMatchedAt)/1000.0*45);
-  Match m=s.route==null?null:match(s.route,List.of(p.latitude(),p.longitude()),s.lastProgress,advance);
+  RouteMatches matches=s.route==null?new RouteMatches(null,null):scan(s.route,List.of(p.latitude(),p.longitude()),s.lastProgress,advance);
+  Match m=matches.progress();
   Double progress=m==null?null:Math.max(s.lastProgress==null?0:s.lastProgress,m.progress());
-  if(prev!=null&&p.timestamp()-prev.timestamp()>90000){s.gapDetected=true;s.samples.clear();}
+  boolean gap=prev!=null&&p.timestamp()-prev.timestamp()>90000;
+  if(gap){s.gapDetected=true;s.samples.clear();}
   if(m!=null){if(s.lastProgress==null&&m.progress()>200)s.gapDetected=true;if(s.lastProgress!=null)s.distanceMeters+=Math.max(0,progress-s.lastProgress);s.lastProgress=progress;s.lastMatchedAt=p.timestamp();}
   s.samples.removeIf(v->p.timestamp()-v.timestamp()>120000);
   if(progress!=null)s.samples.add(new Sample(p.timestamp(),progress));
-  s.latest=new Latest(p.latitude(),p.longitude(),p.accuracy(),p.timestamp(),progress,s.route!=null&&m==null);return true;
+  s.latest=new Latest(p.latitude(),p.longitude(),p.accuracy(),p.timestamp(),progress,s.route!=null&&m==null);
+  updateDisplay(s,p,matches.nearest(),gap);updateHeading(s,p,gap);return true;
+ }
+ public static List<MapStop> mapStops(Session s){
+  if(s==null||s.route==null)return List.of();
+  return s.route.stops().stream().map(stop->new MapStop(
+    s.stops.stream().filter(v->v.stopId().equals(stop.stopId())).map(Stop::name).findFirst().orElse(stop.stopId().toString()),stop.pointIndex(),stop.stopId())).toList();
  }
  public static View view(Session s,long now,boolean geometry){return view(s,now,geometry,s.inTransit,s.currentStopPosition);}
  public static View view(Session s,long now,boolean geometry,boolean inTransit,int currentStopPosition){
@@ -67,6 +111,6 @@ public final class Geometry {
     etas.add(new Eta(stop.stopId(),name,Math.round(Math.max(0,remaining)),Math.round(seconds),Instant.ofEpochMilli(now+Math.round(seconds*1000)).toString(),recent?"RECENT_SPEED":"CONFIGURED_SPEED"));
    }
   }
-  return new View(s.sessionId,s.tripId,s.routeId,s.routeName,s.vehicle,p==null?null:new Position(p.latitude(),p.longitude(),p.accuracy(),Instant.ofEpochMilli(p.timestamp()).toString()),stale,p!=null&&p.offRoute(),Math.round(s.distanceMeters),speedKph,etas,geometry&&s.route!=null?s.route.points():List.of(),s.route!=null,s.gapDetected,Instant.ofEpochMilli(now).toString(),currentStopPosition,inTransit);
+  return new View(s.sessionId,s.tripId,s.routeId,s.routeName,s.vehicle,p==null?null:new Position(p.latitude(),p.longitude(),p.accuracy(),Instant.ofEpochMilli(p.timestamp()).toString(),s.headingDegrees,s.display),stale,p!=null&&p.offRoute(),Math.round(s.distanceMeters),speedKph,etas,geometry&&s.route!=null?s.route.points():List.of(),s.route!=null,s.gapDetected,Instant.ofEpochMilli(now).toString(),currentStopPosition,inTransit,geometry?mapStops(s):List.of());
  }
 }

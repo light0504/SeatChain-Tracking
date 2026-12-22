@@ -23,6 +23,11 @@ public class TrackingStore {
  public Session session(String id){return firstSession("SELECT body,route_body FROM tracking_snapshots WHERE session_id=?",id);}
  public Session trip(long id){return firstSession("SELECT body,route_body FROM tracking_snapshots WHERE trip_id=? ORDER BY updated_at DESC,session_id DESC LIMIT 1",id);}
  public List<Session> live(long now){return jdbc.query("SELECT body,route_body FROM tracking_snapshots WHERE updated_at>? ORDER BY updated_at DESC LIMIT 200",(rs,n)->readSession(rs),now-86400000);}
+ public List<Session> requestedSessions(Collection<String> sessionIds){
+  if(sessionIds.isEmpty())return List.of();
+  String placeholders=String.join(",",Collections.nCopies(sessionIds.size(),"?"));
+  return jdbc.query("SELECT body,route_body FROM tracking_snapshots WHERE session_id IN ("+placeholders+")",(rs,n)->readSession(rs),sessionIds.toArray());
+ }
  public void save(Session s,long now){
   var node=json.valueToTree(s);((com.fasterxml.jackson.databind.node.ObjectNode)node).remove("route");String body=encode(node);
   if(jdbc.update("UPDATE tracking_snapshots SET body=?,updated_at=? WHERE session_id=?",body,now,s.sessionId)==0)jdbc.update("INSERT INTO tracking_snapshots(session_id,trip_id,body,updated_at) VALUES (?,?,?,?)",s.sessionId,s.tripId,body,now);
@@ -48,14 +53,39 @@ public class TrackingStore {
   var items=jdbc.query("SELECT * FROM tracking_trip_metrics WHERE first_recorded_at>=? AND first_recorded_at<? ORDER BY first_recorded_at DESC,trip_id DESC LIMIT 10 OFFSET ?",(rs,n)->readMetrics(rs),from,to,page*10);
   return new Journeys(items,page,(int)Math.ceil((count==null?0:count)/10.0),count==null?0:count);
  }
+ public List<Metrics> metricsForTrips(Collection<Long> tripIds){
+  if(tripIds.isEmpty())return List.of();
+  String placeholders=String.join(",",Collections.nCopies(tripIds.size(),"?"));
+  return jdbc.query("SELECT * FROM tracking_trip_metrics WHERE trip_id IN ("+placeholders+")",(rs,n)->readMetrics(rs),tripIds.toArray());
+ }
  public History history(long tripId){
-  var metrics=jdbc.query("SELECT * FROM tracking_trip_metrics WHERE trip_id=?",(rs,n)->readMetrics(rs),tripId);if(metrics.isEmpty())return new History(null,List.of(),List.of(),false);
+  var metrics=jdbc.query("SELECT * FROM tracking_trip_metrics WHERE trip_id=?",(rs,n)->readMetrics(rs),tripId);if(metrics.isEmpty())return new History(null,List.of(),List.of(),false,List.of(),List.of(),List.of());
   String sql="SELECT body,session_id,broken FROM (SELECT p.body,p.session_id,ROW_NUMBER() OVER(ORDER BY p.recorded_at,p.session_id,p.point_id) rn,COUNT(*) OVER() total,CASE WHEN p.recorded_at-LAG(p.recorded_at) OVER(ORDER BY p.recorded_at,p.session_id,p.point_id)>90000 THEN 1 ELSE 0 END broken,CASE WHEN LEAD(p.recorded_at) OVER(ORDER BY p.recorded_at,p.session_id,p.point_id)-p.recorded_at>90000 THEN 1 ELSE 0 END before_gap FROM tracking_points p JOIN tracking_snapshots s ON s.session_id=p.session_id WHERE s.trip_id=?) q WHERE MOD(rn-1,GREATEST(1,CEIL(total/1000.0)))=0 OR rn=total OR broken=1 OR before_gap=1 ORDER BY rn LIMIT 2000";
   record Trace(Point point,String sessionId,boolean broken){}
   var trace=jdbc.query(sql,(rs,n)->new Trace(decode(rs.getString("body"),Point.class),rs.getString("session_id"),rs.getBoolean("broken")),tripId);
-  List<List<List<Double>>> segments=new ArrayList<>();List<List<Double>> segment=new ArrayList<>();String previous=null;
-  for(var row:trace){if(row.broken()||previous!=null&&!previous.equals(row.sessionId())){if(!segment.isEmpty())segments.add(segment);segment=new ArrayList<>();}previous=row.sessionId();if(row.point().accuracy()<=100)segment.add(List.of(row.point().latitude(),row.point().longitude()));}if(!segment.isEmpty())segments.add(segment);
-  Session s=trip(tripId);return new History(metrics.get(0),segments,s==null||s.route==null?List.of():s.route.points(),!segments.isEmpty());
+  List<List<List<Double>>> segments=new ArrayList<>();
+  List<TraceEndpoint> endpoints=new ArrayList<>();
+  List<List<Long>> sampleTimes=new ArrayList<>();List<Long> times=new ArrayList<>();
+  List<List<Double>> segment=new ArrayList<>();String previous=null;Point first=null,last=null;
+  for(var row:trace){
+   if(row.broken()||previous!=null&&!previous.equals(row.sessionId())){
+    appendSegment(segments,endpoints,sampleTimes,segment,times,first,last);
+    segment=new ArrayList<>();times=new ArrayList<>();first=null;last=null;
+   }
+   previous=row.sessionId();
+   if(row.point().accuracy()<=100){
+    if(first==null)first=row.point();last=row.point();
+    segment.add(List.of(last.latitude(),last.longitude()));times.add(last.timestamp());
+   }
+  }
+  appendSegment(segments,endpoints,sampleTimes,segment,times,first,last);
+  Session s=trip(tripId);return new History(metrics.get(0),segments,s==null||s.route==null?List.of():s.route.points(),!segments.isEmpty(),endpoints,Geometry.mapStops(s),sampleTimes);
+ }
+ private void appendSegment(List<List<List<Double>>> segments,List<TraceEndpoint> endpoints,List<List<Long>> sampleTimes,List<List<Double>> segment,List<Long> times,Point first,Point last){
+  if(segment.isEmpty())return;
+  int index=segments.size();segments.add(segment);sampleTimes.add(times);
+  endpoints.add(new TraceEndpoint(index,true,java.time.Instant.ofEpochMilli(first.timestamp()).toString()));
+  if(segment.size()>1)endpoints.add(new TraceEndpoint(index,false,java.time.Instant.ofEpochMilli(last.timestamp()).toString()));
  }
  public void prune(int days){long cutoff=System.currentTimeMillis()-days*86400000L;tx.executeWithoutResult(s->{jdbc.update("DELETE FROM tracking_points WHERE recorded_at<?",cutoff);jdbc.update("DELETE FROM tracking_snapshots WHERE updated_at<?",cutoff);});}
 }
