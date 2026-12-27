@@ -1,1 +1,4 @@
-ALTER TABLE tracking_snapshots ADD COLUMN route_body TEXT;
+ALTER TABLE
+    tracking_snapshots
+ADD
+    COLUMN route_body TEXT;
