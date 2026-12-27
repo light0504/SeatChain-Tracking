@@ -21,7 +21,13 @@ public class V4__Backfill_gps_metrics extends BaseJavaMigration {
         var json = new ObjectMapper();
         Map<Long, Metric> rows = new HashMap<>();
         try (var statement = connection.prepareStatement(
-                "SELECT s.trip_id,s.body,p.first_at,p.last_at,p.samples FROM tracking_snapshots s JOIN (SELECT session_id,MIN(recorded_at) first_at,MAX(recorded_at) last_at,COUNT(*) samples FROM tracking_points GROUP BY session_id) p ON p.session_id=s.session_id");
+                """
+                    SELECT s.trip_id, s.body, p.first_at, p.last_at, p.samples
+                    FROM tracking_snapshots s
+                    JOIN (SELECT session_id, MIN(recorded_at) first_at, MAX(recorded_at) last_at, COUNT(*) samples
+                    FROM tracking_points
+                    GROUP BY session_id) p ON p.session_id=s.session_id
+                    """);
                 var rs = statement.executeQuery()) {
             while (rs.next()) {
                 long id = rs.getLong("trip_id");
@@ -40,7 +46,10 @@ public class V4__Backfill_gps_metrics extends BaseJavaMigration {
         }
         try (var exists = connection.prepareStatement("SELECT count(*) FROM tracking_trip_metrics WHERE trip_id=?");
                 var insert = connection.prepareStatement(
-                        "INSERT INTO tracking_trip_metrics(trip_id,route_id,route_name,vehicle,first_recorded_at,last_recorded_at,distance_meters,sample_count,gap_detected,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")) {
+                        """
+                            INSERT INTO tracking_trip_metrics(trip_id, route_id, route_name, vehicle, first_recorded_at, last_recorded_at, distance_meters, sample_count, gap_detected, updated_at)
+                            VALUES (?,?,?,?,?,?,?,?,?,?)
+                            """)) {
             for (Metric m : rows.values()) {
                 exists.setLong(1, m.id);
                 try (var rs = exists.executeQuery()) {

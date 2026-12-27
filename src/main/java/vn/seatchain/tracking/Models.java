@@ -29,7 +29,12 @@ public final class Models {
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     public record Snapshot(String sessionId, Long tripId, Long routeId, String routeName, String vehicle,
             String expiresAt, int currentStopPosition, boolean inTransit, List<Stop> stops, Boolean active,
-            String acceptUntil) {
+            String acceptUntil, boolean refreshOnChange) {
+        public Snapshot(String sessionId, Long tripId, Long routeId, String routeName, String vehicle, String expiresAt,
+                int currentStopPosition, boolean inTransit, List<Stop> stops, Boolean active, String acceptUntil) {
+            this(sessionId, tripId, routeId, routeName, vehicle, expiresAt, currentStopPosition, inTransit, stops,
+                    active, acceptUntil, false);
+        }
         public Snapshot(String sessionId, Long tripId, Long routeId, String routeName, String vehicle, String expiresAt,
                 int currentStopPosition, boolean inTransit, List<Stop> stops) {
             this(sessionId, tripId, routeId, routeName, vehicle, expiresAt, currentStopPosition, inTransit, stops, true,

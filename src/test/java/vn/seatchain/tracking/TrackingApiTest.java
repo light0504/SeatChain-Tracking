@@ -62,6 +62,24 @@ class TrackingApiTest {
     }
 
     @Test
+    void uploadsReuseActiveSessionUntilAuthenticatedTripChange() throws Exception {
+        Snapshot live = GeometryTest.snapshot();
+        when(capstone.inspect(token)).thenReturn(new Snapshot(live.sessionId(), live.tripId(), live.routeId(),
+                live.routeName(), live.vehicle(), live.expiresAt(), live.currentStopPosition(), live.inTransit(),
+                live.stops(), true, null, true));
+        service.ingest(token, batch());
+        service.ingest(token, batch());
+        mvc.perform(post("/v1/trips/1/invalidate").header("X-Internal-Key", "wrong"))
+                .andExpect(status().isUnauthorized());
+        service.ingest(token, batch());
+        verify(capstone, times(1)).inspect(token);
+        mvc.perform(post("/v1/trips/1/invalidate").header("X-Internal-Key", key))
+                .andExpect(status().isOk());
+        service.ingest(token, batch());
+        verify(capstone, times(2)).inspect(token);
+    }
+
+    @Test
     void healthAndAuthentication() throws Exception {
         mvc.perform(get("/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ok"));
         mvc.perform(get("/v1/live")).andExpect(status().isUnauthorized());

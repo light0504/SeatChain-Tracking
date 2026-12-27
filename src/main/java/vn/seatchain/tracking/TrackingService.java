@@ -13,7 +13,43 @@ public class TrackingService {
     private final TrackingStore store;
     private final CapstoneClient capstone;
 
-    private record Quota(long start, int count) {
+    private record Quota(long start, int count, SessionCache cache) {
+    }
+
+    private static final class SessionCache {
+        private Snapshot snapshot;
+        private long validUntil;
+    }
+
+    private static final long RECHECK_MS = 30_000;
+
+    private Snapshot inspect(String token, SessionCache cache) {
+        synchronized (cache) {
+            long now = System.currentTimeMillis();
+            if (cache.snapshot != null && now < cache.validUntil) return cache.snapshot;
+            cache.snapshot = null;
+            Snapshot current = capstone.inspect(token);
+            if (current.refreshOnChange() && Boolean.TRUE.equals(current.active()) && current.acceptUntil() == null) {
+                cache.validUntil = Math.min(now + RECHECK_MS,
+                        java.time.Instant.parse(current.expiresAt()).toEpochMilli());
+                cache.snapshot = current;
+            }
+            return current;
+        }
+    }
+
+    public void invalidateTrip(long tripId) {
+        List<SessionCache> caches;
+        synchronized (this) {
+            caches = quotas.values().stream().map(Quota::cache).toList();
+        }
+        for (SessionCache cache : caches) {
+            synchronized (cache) {
+                if (cache.snapshot != null && cache.snapshot.tripId() == tripId) {
+                    cache.snapshot = null;
+                }
+            }
+        }
     }
 
     private final Map<String, Quota> quotas = new HashMap<>();
@@ -23,7 +59,7 @@ public class TrackingService {
         this.capstone = capstone;
     }
 
-    private synchronized void limit(String token, long now) {
+    private synchronized SessionCache limit(String token, long now) {
         String key;
         try {
             key = HexFormat.of()
@@ -32,10 +68,11 @@ public class TrackingService {
             throw new IllegalStateException(e);
         }
         quotas.entrySet().removeIf(e -> now - e.getValue().start() > 60000);
-        Quota q = quotas.getOrDefault(key, new Quota(now, 0));
+        Quota q = quotas.getOrDefault(key, new Quota(now, 0, new SessionCache()));
         if (q.count() >= 30 || quotas.size() >= 10000 && !quotas.containsKey(key))
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Gửi vị trí quá nhanh. Vui lòng thử lại.");
-        quotas.put(key, new Quota(q.start(), q.count() + 1));
+        quotas.put(key, new Quota(q.start(), q.count() + 1, q.cache()));
+        return q.cache();
     }
 
     private static boolean finite(Double v) {
@@ -46,8 +83,7 @@ public class TrackingService {
         if (token == null || token.isBlank() || token.length() > 100)
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Phiên GPS không hợp lệ.");
         long now = System.currentTimeMillis();
-        limit(token, now);
-        Snapshot snapshot = capstone.inspect(token);
+        Snapshot snapshot = inspect(token, limit(token, now));
         if (batch == null || batch.points() == null || batch.points().isEmpty() || batch.points().size() > 100)
             throw bad("Mỗi lần gửi từ 1 đến 100 vị trí.");
         for (Point p : batch.points())

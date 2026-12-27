@@ -28,6 +28,14 @@ public class TrackingController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Không có quyền truy cập.");
     }
 
+    @SecurityRequirement(name = "internalKey")
+    @PostMapping("/v1/trips/{id}/invalidate")
+    public Object invalidate(@PathVariable long id, @RequestHeader("X-Internal-Key") String key) {
+        internal(key);
+        service.invalidateTrip(id);
+        return Map.of("ok", true);
+    }
+
     @GetMapping("/health")
     public Object health() {
         return Map.of("status", "ok");

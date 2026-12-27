@@ -157,11 +157,20 @@ public class TrackingStore {
         long first = points.stream().mapToLong(Point::timestamp).min().orElseThrow(),
                 last = points.stream().mapToLong(Point::timestamp).max().orElseThrow();
         int changed = jdbc.update(
-                "UPDATE tracking_trip_metrics SET distance_meters=distance_meters+?,sample_count=sample_count+?,first_recorded_at=LEAST(first_recorded_at,?),last_recorded_at=GREATEST(last_recorded_at,?),gap_detected=(gap_detected OR ? OR ?>last_recorded_at+90000),updated_at=? WHERE trip_id=?",
+                """
+                    UPDATE tracking_trip_metrics
+                    SET distance_meters=distance_meters+?, sample_count=sample_count+?,
+                        first_recorded_at=LEAST(first_recorded_at,?), last_recorded_at=GREATEST(last_recorded_at,?),
+                        gap_detected=(gap_detected OR ? OR ?>last_recorded_at+90000), updated_at=?
+                    WHERE trip_id=?
+                    """,
                 Math.max(0, delta), points.size(), first, last, s.gapDetected, first, now, s.tripId);
         if (changed == 0)
             jdbc.update(
-                    "INSERT INTO tracking_trip_metrics(trip_id,route_id,route_name,vehicle,first_recorded_at,last_recorded_at,distance_meters,sample_count,gap_detected,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    """
+                        INSERT INTO tracking_trip_metrics(trip_id, route_id, route_name, vehicle, first_recorded_at, last_recorded_at, distance_meters, sample_count, gap_detected, updated_at)
+                        VALUES (?,?,?,?,?,?,?,?,?,?)
+                        """,
                     s.tripId, s.routeId, s.routeName, s.vehicle, first, last, Math.max(0, delta), points.size(),
                     s.gapDetected, now);
     }
@@ -178,7 +187,13 @@ public class TrackingStore {
                 "SELECT count(*) FROM tracking_trip_metrics WHERE first_recorded_at>=? AND first_recorded_at<?",
                 Long.class, from, to);
         var items = jdbc.query(
-                "SELECT * FROM tracking_trip_metrics WHERE first_recorded_at>=? AND first_recorded_at<? ORDER BY first_recorded_at DESC,trip_id DESC LIMIT 10 OFFSET ?",
+                """
+                    SELECT *
+                    FROM tracking_trip_metrics
+                    WHERE first_recorded_at>=? AND first_recorded_at<?
+                    ORDER BY first_recorded_at DESC, trip_id DESC
+                    LIMIT 10 OFFSET ?
+                    """,
                 (rs, n) -> readMetrics(rs), from, to, page * 10);
         return new Journeys(items, page, (int) Math.ceil((count == null ? 0 : count) / 10.0),
                 count == null ? 0 : count);
@@ -197,7 +212,26 @@ public class TrackingStore {
                 tripId);
         if (metrics.isEmpty())
             return new History(null, List.of(), List.of(), false, List.of(), List.of(), List.of());
-        String sql = "SELECT body,session_id,broken FROM (SELECT p.body,p.session_id,ROW_NUMBER() OVER(ORDER BY p.recorded_at,p.session_id,p.point_id) rn,COUNT(*) OVER() total,CASE WHEN p.recorded_at-LAG(p.recorded_at) OVER(ORDER BY p.recorded_at,p.session_id,p.point_id)>90000 THEN 1 ELSE 0 END broken,CASE WHEN LEAD(p.recorded_at) OVER(ORDER BY p.recorded_at,p.session_id,p.point_id)-p.recorded_at>90000 THEN 1 ELSE 0 END before_gap FROM tracking_points p JOIN tracking_snapshots s ON s.session_id=p.session_id WHERE s.trip_id=?) q WHERE MOD(rn-1,GREATEST(1,CEIL(total/1000.0)))=0 OR rn=total OR broken=1 OR before_gap=1 ORDER BY rn LIMIT 2000";
+        String sql = """
+            SELECT body, session_id, broken
+            FROM (
+              SELECT p.body, p.session_id,
+                     ROW_NUMBER() OVER (ORDER BY p.recorded_at, p.session_id, p.point_id) rn,
+                     COUNT(*) OVER () total,
+                     CASE WHEN p.recorded_at - LAG(p.recorded_at)
+                         OVER (ORDER BY p.recorded_at, p.session_id, p.point_id) > 90000
+                         THEN 1 ELSE 0 END broken,
+                     CASE WHEN LEAD(p.recorded_at)
+                         OVER (ORDER BY p.recorded_at, p.session_id, p.point_id) - p.recorded_at > 90000
+                         THEN 1 ELSE 0 END before_gap
+              FROM tracking_points p
+              JOIN tracking_snapshots s ON s.session_id = p.session_id
+              WHERE s.trip_id = ?
+            ) q
+            WHERE MOD(rn - 1, GREATEST(1, CEIL(total / 1000.0))) = 0
+              OR rn = total OR broken = 1 OR before_gap = 1
+            ORDER BY rn LIMIT 2000
+            """;
         record Trace(Point point, String sessionId, boolean broken) {
         }
         var trace = jdbc.query(sql, (rs, n) -> new Trace(decode(rs.getString("body"), Point.class),
